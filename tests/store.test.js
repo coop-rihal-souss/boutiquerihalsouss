@@ -34,21 +34,20 @@ test('successful WhatsApp order redirects to the confirmation screen', () => {
   assert.doesNotMatch(finishOrderMatch[1], /window\.location\.hash = 'accueil';/);
 });
 
-test('WhatsApp order URL contains the recipient and complete order details', () => {
-  require('../js/store.js');
+test('Apps Script endpoint validation accepts only deployed Google web apps', () => {
   const integrations = require('../js/integrations.js');
-  const url = integrations.whatsappOrderUrl('+212708173391', {
-    reference: 'RS-123-456',
-    name: 'Amina',
-    phone: '0612345678',
-    city: 'Agadir',
-    address: 'Rue exemple',
-    items: [{ id: 'amlou-amandes', quantity: 2 }],
-    total: 280
-  });
+  assert.equal(integrations.isAppsScriptEndpoint(
+    'https://script.google.com/macros/s/AbCd_123/exec'
+  ), true);
+  assert.equal(integrations.isAppsScriptEndpoint(
+    'https://example.com/macros/s/AbCd_123/exec'
+  ), false);
+  assert.equal(integrations.isAppsScriptEndpoint(''), false);
+});
 
-  assert.ok(url.startsWith('https://wa.me/212708173391?text='));
-  assert.match(decodeURIComponent(url), /Amlou d'amandes x 2/);
-  assert.match(decodeURIComponent(url), /Total produits : 280 MAD/);
-  assert.match(decodeURIComponent(url), /Paiement : à la livraison/);
+test('checkout sends orders to the server without opening a WhatsApp order window', () => {
+  const appSource = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
+
+  assert.match(appSource, /sendOrderToBackend\(config\.appsScriptEndpoint, order\)/);
+  assert.doesNotMatch(appSource, /whatsappOrderUrl|window\.open/);
 });

@@ -1,6 +1,5 @@
-const SPREADSHEET_ID = '137FcpMM0i0u28eNmjA7hy6lzY3G86LzG9Z3VGJPZnoI';
-const SHEET_NAME = 'Commandes';
-
+const WHATSAPP_PHONE_NUMBER_ID = '1553653464493426';
+const WHATSAPP_TEMPLATE_NAME = 'new_order_notification';
 const PRODUCTS = Object.freeze({
   'amlou-amandes': Object.freeze({ name: "Amlou d'amandes", price: 140 })
 });
@@ -17,38 +16,15 @@ function doPost(e) {
     const order = JSON.parse(String(params.payload || '{}'));
     token = typeof order.requestToken === 'string' ? order.requestToken : '';
     const validated = validateOrder_(order);
-    const sheet = getOrdersSheet_();
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
 
     try {
-      if (sheet.getLastRow() === 0) {
-        sheet.appendRow([
-          'Date', 'Référence', 'Nom', 'Téléphone', 'Ville',
-          'Adresse', 'Produits', 'Total (MAD)', 'Statut'
-        ]);
-      }
-
-      const lastRow = sheet.getLastRow();
-      const existingOrder = lastRow > 1
-        ? sheet.getRange(2, 2, lastRow - 1, 1)
-          .createTextFinder(validated.reference)
-          .matchEntireCell(true)
-          .findNext()
-        : null;
-
-      if (!existingOrder) {
-        sheet.appendRow([
-          new Date(),
-          validated.reference,
-          validated.name,
-          validated.phone,
-          validated.city,
-          validated.address,
-          validated.items,
-          validated.total,
-          'Nouvelle'
-        ]);
+      const cache = CacheService.getScriptCache();
+      const cacheKey = 'order-' + validated.reference;
+      if (!cache.get(cacheKey)) {
+        sendWhatsAppOrder_(validated);
+        cache.put(cacheKey, 'sent', 21600);
       }
     } finally {
       lock.releaseLock();
@@ -62,14 +38,15 @@ function doPost(e) {
 }
 
 function validateOrder_(order) {
-  const reference = String(order.reference || '');
-  if (!/^RS-\d+-\d+$/.test(reference) ||
-      order.requestToken !== reference ||
-      order.consent !== true) {
+  if (!order || typeof order !== 'object' || Array.isArray(order)) {
     throw new Error('Commande invalide.');
   }
 
-  if (!Array.isArray(order.items) || order.items.length === 0) {
+  const reference = String(order.reference || '');
+  if (!/^RS-\d+-\d+$/.test(reference) || order.requestToken !== reference) {
+    throw new Error('Référence de commande invalide.');
+  }
+  if (!Array.isArray(order.items) || order.items.length === 0 || order.items.length > 10) {
     throw new Error('Panier invalide.');
   }
 
@@ -87,40 +64,100 @@ function validateOrder_(order) {
 
     const product = PRODUCTS[id];
     total += product.price * quantity;
-    return product.name + ' x ' + quantity;
+    return { name: product.name, quantity: quantity };
   });
 
-  return {
+  const phone = textValue_(order.phone, 40);
+  if (!/^[0-9+(). -]{8,40}$/.test(phone)) {
+    throw new Error('Téléphone invalide.');
+  }
+
+  const validated = {
     reference: reference,
-    name: textCell_(order.name, 120),
-    phone: textCell_(order.phone, 40),
-    city: textCell_(order.city, 120),
-    address: textCell_(order.address, 500),
-    items: items.join(', '),
+    name: textValue_(order.name, 120),
+    phone: phone,
+    city: textValue_(order.city, 120),
+    address: textValue_(order.address, 300),
+    items: items,
     total: total
   };
+  if (orderDetails_(validated).length > 1024) {
+    throw new Error('Les détails de la commande sont trop longs.');
+  }
+  return validated;
 }
 
-function textCell_(value, maxLength) {
+function textValue_(value, maxLength) {
   const text = String(value || '').trim();
   if (!text || text.length > maxLength) {
     throw new Error('Coordonnées invalides.');
   }
-  return /^[=+\-@]/.test(text) ? "'" + text : text;
+  return text;
 }
 
-function getOrdersSheet_() {
-  if (SPREADSHEET_ID === 'REMPLACER_PAR_ID_DU_GOOGLE_SHEET') {
-    throw new Error('Configurez l’identifiant du Google Sheet.');
+function orderDetails_(order) {
+  return [
+    'Référence : ' + order.reference,
+    'Nom : ' + order.name,
+    'Téléphone : ' + order.phone,
+    'Ville : ' + order.city,
+    'Adresse : ' + order.address,
+    'Produits : ' + order.items.map(function (item) {
+      return item.name + ' x ' + item.quantity;
+    }).join(', '),
+    'Total produits : ' + order.total + ' MAD',
+    'Paiement : à la livraison'
+  ].join('\n');
+}
+
+function sendWhatsAppOrder_(order) {
+  const properties = PropertiesService.getScriptProperties();
+  const accessToken = properties.getProperty('WHATSAPP_ACCESS_TOKEN');
+  const recipient = properties.getProperty('WHATSAPP_ORDER_RECIPIENT');
+  const language = properties.getProperty('WHATSAPP_TEMPLATE_LANGUAGE');
+
+  if (!accessToken) {
+    throw new Error('WHATSAPP_ACCESS_TOKEN n’est pas configuré.');
+  }
+  if (!recipient || !/^\+?[1-9]\d{7,14}$/.test(recipient.trim())) {
+    throw new Error('WHATSAPP_ORDER_RECIPIENT doit être au format international.');
+  }
+  if (language !== 'fr' && language !== 'ar') {
+    throw new Error('WHATSAPP_TEMPLATE_LANGUAGE doit être fr ou ar.');
   }
 
-  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
-  return spreadsheet.getSheetByName(SHEET_NAME) || spreadsheet.insertSheet(SHEET_NAME);
+  const response = UrlFetchApp.fetch(
+    'https://graph.facebook.com/v25.0/' + WHATSAPP_PHONE_NUMBER_ID + '/messages',
+    {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + accessToken },
+      payload: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: recipient.trim().replace(/^\+/, ''),
+        type: 'template',
+        template: {
+          name: WHATSAPP_TEMPLATE_NAME,
+          language: { code: language },
+          components: [{
+            type: 'body',
+            parameters: [{ type: 'text', text: orderDetails_(order) }]
+          }]
+        }
+      }),
+      muteHttpExceptions: true
+    }
+  );
+
+  const status = response.getResponseCode();
+  if (status < 200 || status >= 300) {
+    throw new Error('WhatsApp Cloud API a répondu HTTP ' + status + ': ' + response.getContentText());
+  }
 }
 
 function response_(token, ok) {
   const message = JSON.stringify({
-    source: 'rihal-souss-sheet',
+    source: 'rihal-souss-order',
     token: token,
     ok: ok
   }).replace(/</g, '\\u003c');

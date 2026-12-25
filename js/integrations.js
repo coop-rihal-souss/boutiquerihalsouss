@@ -22,40 +22,8 @@
     }
   }
 
-  function whatsappOrderUrl(value, order) {
-    const target = whatsappUrl(value);
-    if (!target || !order) return '';
-
-    const lines = [
-      'Bonjour Rihal Souss, je souhaite confirmer cette commande.',
-      '',
-      'Référence : ' + order.reference,
-      'Nom : ' + order.name,
-      'Téléphone : ' + order.phone,
-      'Ville : ' + order.city,
-      'Adresse : ' + order.address,
-      '',
-      'Produits :'
-    ];
-
-    order.items.forEach(function (item) {
-      const store = typeof globalThis !== 'undefined' ? globalThis.RihalStore : null;
-      const product = store ? store.products.find(function (candidate) {
-        return candidate.id === item.id;
-      }) : null;
-      if (product) {
-        lines.push('- ' + product.name + ' x ' + item.quantity);
-      }
-    });
-
-    lines.push('', 'Total produits : ' + order.total + ' MAD');
-    lines.push('Paiement : à la livraison');
-    return target + '?text=' + encodeURIComponent(lines.join('\n'));
-  }
-
   return Object.freeze({
     whatsappUrl: whatsappUrl,
-    isAppsScriptEndpoint: isAppsScriptEndpoint,
-    whatsappOrderUrl: whatsappOrderUrl
+    isAppsScriptEndpoint: isAppsScriptEndpoint
   });
 }));

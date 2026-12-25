@@ -161,7 +161,7 @@
         return '<div class="summary-line"><span>' + escapeHtml(product.name) + ' × ' + entry.quantity + '</span><span>' + formatPrice(product.price * entry.quantity) + '</span></div>';
       }).join('');
     document.getElementById('checkout-notice').textContent =
-      'Votre commande sera envoyée directement au WhatsApp Business de la coopérative.';
+      'Votre commande sera transmise directement au WhatsApp de la coopérative, sans ouvrir WhatsApp.';
   }
 
   function finishOrder(order) {
@@ -170,11 +170,67 @@
     saveCart();
     updateCartCount();
     document.getElementById('confirmation-copy').textContent =
-      'Votre récapitulatif a été préparé pour WhatsApp. Envoyez le message à la coopérative afin de confirmer votre commande.';
+      'Votre commande a été transmise à la coopérative.';
     document.getElementById('confirmation-notice').textContent =
-      'Le paiement se fera à la livraison. Gardez votre téléphone à portée pour que la coopérative puisse vous joindre.';
-    showToast('Récapitulatif prêt pour WhatsApp.');
+      'Le paiement se fera à la livraison. La coopérative pourra vous contacter au numéro indiqué.';
+    showToast('Commande envoyée à la coopérative.');
     window.location.hash = 'confirmation';
+  }
+
+  function sendOrderToBackend(endpoint, order) {
+    return new Promise(function (resolve, reject) {
+      const frame = document.createElement('iframe');
+      const form = document.createElement('form');
+      const frameName = 'rihal-order-' + order.requestToken;
+      let timeout;
+
+      function finish(error) {
+        window.clearTimeout(timeout);
+        window.removeEventListener('message', handleMessage);
+        form.remove();
+        frame.remove();
+        if (error) reject(error);
+        else resolve();
+      }
+
+      function handleMessage(event) {
+        if (event.source !== frame.contentWindow) return;
+        const result = event.data;
+        if (!result || result.source !== 'rihal-souss-order' || result.token !== order.requestToken) return;
+        if (result.ok) finish();
+        else finish(new Error('Le serveur n’a pas pu transmettre la commande.'));
+      }
+
+      frame.name = frameName;
+      frame.hidden = true;
+      form.hidden = true;
+      form.method = 'post';
+      form.action = endpoint;
+      form.target = frameName;
+
+      const payload = document.createElement('input');
+      payload.type = 'hidden';
+      payload.name = 'payload';
+      payload.value = JSON.stringify(order);
+      form.appendChild(payload);
+
+      const website = document.createElement('input');
+      website.type = 'text';
+      website.name = 'website';
+      website.tabIndex = -1;
+      website.autocomplete = 'off';
+      website.setAttribute('aria-hidden', 'true');
+      website.hidden = true;
+      form.appendChild(website);
+
+      window.addEventListener('message', handleMessage);
+      timeout = window.setTimeout(function () {
+        finish(new Error('Le serveur ne répond pas.'));
+      }, 45000);
+      document.body.appendChild(frame);
+      document.body.appendChild(form);
+      form.submit();
+    });
   }
 
   function showScreen(name) {
@@ -279,6 +335,11 @@
   document.getElementById('checkout-form').addEventListener('submit', function (event) {
     event.preventDefault();
     if (isSubmitting || !cart.length || !event.currentTarget.reportValidity()) return;
+    if (!integrations.isAppsScriptEndpoint(config.appsScriptEndpoint)) {
+      showToast('Le serveur de commande n’est pas encore configuré.');
+      return;
+    }
+
     const formData = new FormData(event.currentTarget);
     const reference = 'RS-' + String(Date.now()) + '-' + Math.floor(Math.random() * 10000);
     const order = {
@@ -291,20 +352,19 @@
       items: cart.map(function (item) { return { id: item.id, quantity: item.quantity }; }),
       total: store.calculateSubtotal(cart)
     };
-    const target = integrations.whatsappOrderUrl(config.whatsappNumber, order);
-    if (!target) {
-      showToast('Le numéro WhatsApp Business n’est pas valide.');
-      return;
-    }
-
-    const link = document.createElement('a');
-    link.href = target;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    finishOrder(order);
+    const submitButton = event.currentTarget.querySelector('[type="submit"]');
+    isSubmitting = true;
+    submitButton.disabled = true;
+    sendOrderToBackend(config.appsScriptEndpoint, order)
+      .then(function () { finishOrder(order); })
+      .catch(function (error) {
+        console.error('Échec de transmission de la commande.', error);
+        showToast('Commande non transmise. Réessayez ou contactez la coopérative.');
+      })
+      .finally(function () {
+        isSubmitting = false;
+        submitButton.disabled = false;
+      });
   });
 
   window.addEventListener('hashchange', navigate);
