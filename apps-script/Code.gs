@@ -107,7 +107,7 @@ function orderDetails_(order) {
     }).join(', '),
     'Total produits : ' + order.total + ' MAD',
     'Paiement : à la livraison'
-  ].join('\n');
+  ].join(' | ').replace(/\s+/g, ' ');
 }
 
 function sendWhatsAppOrder_(order) {
@@ -167,4 +167,10 @@ function response_(token, ok) {
 
   return HtmlService.createHtmlOutput(html)
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// Test : exécutez cette fonction dans l'éditeur Apps Script
+function testerWhatsApp() {
+  sendWhatsAppOrder_({ reference: 'RS-1-1', name: 'Test', phone: '0600000000', city: 'Agadir',
+    address: 'Test', items: [{ name: "Amlou d'amandes", quantity: 1 }], total: 140 });
 }
